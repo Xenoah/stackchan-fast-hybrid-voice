@@ -1,0 +1,39 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include "AvatarFaceController.h"
+ #include "JollyBridge.h"
++#include "sc_wake_earcon.h"
+ #include "sc_rgb_status.h"
+ extern "C" {
+ #include "jolly_lcd.h"
+@@ -1064,6 +1065,20 @@
+          c.ttsPort==50022 && c.ttsEngineType=="voicevox_compatible";
+ }
+ 
++// The speaker is already restored on both explicit conversation-start paths.
++// Do not change master volume, speak over an existing sound, or open the mic
++// until the queued cue has drained and its short acoustic tail has passed.
++void playWakeCue() {
++  constexpr uint8_t channel=7;
++  if (M5.Speaker.isPlaying()) return;
++  if (!M5.Speaker.playRaw(kWakeCuePcm, sizeof(kWakeCuePcm)/sizeof(int16_t),
++                          16000, false, 1, channel, false)) return;
++  const uint32_t start=millis();
++  while (M5.Speaker.isPlaying(channel) && millis()-start<105) delay(2);
++  if (M5.Speaker.isPlaying(channel)) M5.Speaker.stop(channel);
++  delay(24);
++}
++
+ void startMic() {
+   if (micPhase!=MicPhase::Idle || speaking || pendingApiSpeak) {
+     avatarFace.showStatus("BUSY",1600); return;
+@@ -1074,6 +1089,7 @@
+   snprintf(conversationId,sizeof(conversationId),"%08lx%08lx",
+            static_cast<unsigned long>(esp_random()),static_cast<unsigned long>(esp_random()));
+   conversationActive=true; newTapArmed=false; idlePromptAt=0; micLastSpeech=millis();
++  playWakeCue();
+   if (captureTurn()) Serial.println("MIC conversation started");
+ }
+ 

@@ -47,3 +47,7 @@ The separate LCD build previews up to two lines of the reply in a bottom speech 
 Apply charm-adaptive-motions.patch on top of the guarded build with listening-yellow.patch. This standalone motion branch is separate from the reply bubble. Capture and recognition use a small attention move. Waiting for a reply uses a short asymmetric look, then settles, including during repeated polling. Speech keeps the PCM-driven mouth and close-up, followed by easing back to idle. This does not indicate external tool use, alter the voice relay, change the board LED, or move servos. The same display task handles the extra frames.
 
 The interaction reference was the [Meta product guide](https://www.meta.com/help/muse-charm/1181480467640620/), [Meta product announcement](https://about.fb.com/news/2026/12/meet-muse-charm-the-on-the-go-device-made-just-for-your-muse/), and [Impress Watch hands-on](https://www.watch.impress.co.jp/docs/review/review/2162522.html). No third-party media or character assets are included in this patch.
+
+## Wake earcon
+
+On the guarded motion build, apply wake-earcon.patch and copy sc_wake_earcon.h into src. The original 42 ms tone plays once before each new name- or tap-started conversation, not on rearm or standby. It does not override another sound or change master volume. The capture starts after speaker drain and at least 24 ms of settling; a stalled cue is stopped after a bounded wait. Existing response playback and lip-sync stay unchanged.
