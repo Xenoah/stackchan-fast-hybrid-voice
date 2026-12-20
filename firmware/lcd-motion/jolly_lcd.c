@@ -8,6 +8,7 @@
 
 unsigned jl_asset_size(void){return sizeof base+sizeof of+sizeof pack;}
 void jl_init(jl *j){memset(j,0,sizeof *j);j->frame=0xffff;}
+void jl_force_redraw(jl *j){j->force=true;}
 static uint16_t choose(jl *j,uint32_t ms,jl_mode mode,uint8_t level){
  if(!j->started||mode!=j->mode){j->mode_since=ms;j->mode=mode;j->mouth_q8=0;}
  uint32_t t=ms-j->mode_since;
@@ -40,9 +41,10 @@ bool jl_step(jl *j,uint32_t ms,jl_mode mode,uint8_t level,jl_push push,void *ctx
  if(!j||!push)return false;
  uint16_t f=choose(j,ms,mode,level);
  j->last_ms=ms;
- if(f==j->frame)return false;
+ const bool full=!j->started||j->force; j->force=false;
+ if(f==j->frame&&!full)return false;
  int first=JOLLY_S,last=-1;
- if(!j->started){first=0;last=JOLLY_S-1;}
+ if(full){first=0;last=JOLLY_S-1;}
  else{include_row(j->frame,&first,&last);include_row(f,&first,&last);}
  unsigned p=of[f],end=of[f+1];
  unsigned old=j->started?of[j->frame]:0,end_old=j->started?of[j->frame+1]:0;
@@ -50,7 +52,7 @@ bool jl_step(jl *j,uint32_t ms,jl_mode mode,uint8_t level,jl_push push,void *ctx
  for(int y=first;y<=last;y++){
   unsigned at=(unsigned)y*JOLLY_S;
   unsigned lo=JOLLY_S,hi=0,from=p;
-  if(!j->started){lo=0;hi=JOLLY_S;}
+  if(full){lo=0;hi=JOLLY_S;}
   while(old<end_old&&pack[old]<at+JOLLY_S){
    unsigned x=pack[old]-at,n=pack[old+1];old+=2+n;
    if(x<lo)lo=x;

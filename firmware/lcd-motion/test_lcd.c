@@ -16,6 +16,9 @@ int main(void){
  assert(jl_step(&state,0,JL_IDLE,0,sink,0));
  assert(writes==JOLLY_S);
  assert(!jl_step(&state,0,JL_IDLE,0,sink,0));
+ jl_force_redraw(&state);
+ assert(jl_step(&state,0,JL_IDLE,0,sink,0));
+ assert(writes==2*JOLLY_S);
  assert(jl_step(&state,1500,JL_IDLE,0,sink,0));
  assert(pixels[10][5]==0xf800);
  assert(jl_step(&state,2000,JL_LISTEN,0,sink,0));
@@ -26,7 +29,9 @@ int main(void){
  assert(pixels[12][7]==0);
  for(unsigned t=3520;t<=3720;t+=20)jl_step(&state,t,JL_SPEAK,100,sink,0);
  assert(pixels[11][6]==0x07e0);
- for(unsigned t=3740;t<=4100;t+=20)jl_step(&state,t,JL_SPEAK,0,sink,0);
+ for(unsigned t=3740;t<=4000;t+=20)jl_step(&state,t,JL_SPEAK,240,sink,0);
+ assert(pixels[11][6]==0xffe0);
+ for(unsigned t=4020;t<=4400;t+=20)jl_step(&state,t,JL_SPEAK,0,sink,0);
  assert(pixels[11][6]==0);
  puts("LCD redraw, transitions and PCM mouth: OK");
 }

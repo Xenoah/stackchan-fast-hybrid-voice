@@ -16,6 +16,9 @@ static StaticSemaphore_t mutexMem;
 static SemaphoreHandle_t drawMutex=nullptr;
 static jl scene{};
 static bool drawn=false;
+static int cameraStep=0, drawnStep=-1; // one actor, no additional task
+static uint32_t cameraTick=0;
+static constexpr uint8_t ease[7]={0,7,26,50,74,93,100};
 static uint32_t drawnEpoch=0;
 
 void jolly_bridge_init() {
@@ -40,6 +43,7 @@ void jolly_resume() {
 struct transfer {
   bool begun=false;
   bool swap=false;
+  int x0=0,y0=0,w=320,h=240;
   void begin() {
     if(begun) return;
     begun=true;
@@ -59,6 +63,19 @@ static void push_line(void* cookie,int x,int y,int n,const uint16_t *row) {
   out->begin();
   // Synchronous pushImage, not pushImageDMA: renderer reuses its scanline next.
   M5.Display.pushImage(x,y,n,1,row);
+}
+static void push_zoom_line(void* cookie,int x,int y,int n,const uint16_t *row) {
+  auto* out=static_cast<transfer*>(cookie);
+  const int x0=out->x0,y0=out->y0,w=out->w,h=out->h;
+  if(y<y0||y>=y0+h||x>=x0+w||x+n<=x0)return;
+  int left=x<x0?x0:x,right=x+n>x0+w?x0+w:x+n;
+  auto ceil_div=[](int k,int q){return (k+q-1)/q;};
+  int dx0=ceil_div((left-x0)*320,w),dx1=ceil_div((right-x0)*320,w);
+  int dy0=ceil_div((y-y0)*240,h),dy1=ceil_div((y-y0+1)*240,h);
+  static uint16_t line[320]; // single avatar draw task
+  for(int dx=dx0;dx<dx1;dx++)line[dx-dx0]=row[x0+dx*w/320-x];
+  out->begin();
+  for(int dy=dy0;dy<dy1;dy++)M5.Display.pushImage(dx0,dy,dx1-dx0,1,line);
 }
 static void border(transfer& out) {
   out.begin();
@@ -88,12 +105,33 @@ extern "C" void __wrap__ZN8m5avatar4Face4drawEPNS_11DrawContextE(Face* face,Draw
   }else{
     transfer out;
     const auto version=screenEpoch.load(std::memory_order_relaxed);
-    if(!drawn||drawnEpoch!=version){
-      jl_init(&scene);
-      border(out);
-      drawn=true;drawnEpoch=version;
+    const auto mode=static_cast<jl_mode>(bits&0xffu);
+    const bool speaking=mode==JL_SPEAK;
+    const uint32_t now=millis();
+    const int target=speaking?6:0;
+    if(cameraStep!=target && now-cameraTick>=65) {
+      cameraStep+=target>cameraStep?1:-1;
+      cameraTick=now;
     }
-    jl_step(&scene,millis(),static_cast<jl_mode>(bits&0xffu),uint8_t(bits>>8),push_line,&out);
+    const int t=ease[cameraStep];
+    out.x0=91*t/100;out.y0=15*t/100;out.w=320-182*t/100;out.h=240-137*t/100;
+    if(!drawn||drawnEpoch!=version||drawnStep!=cameraStep){
+      if(!drawn||drawnEpoch!=version)jl_init(&scene); else jl_force_redraw(&scene);
+      if(!cameraStep)border(out);
+      else {
+        auto x=[&](int a){return constrain(((a-out.x0)*320+out.w-1)/out.w,0,320);};
+        auto y=[&](int a){return constrain(((a-out.y0)*240+out.h-1)/out.h,0,240);};
+        constexpr uint16_t ivory=0xf79e;
+        int l=x(48),r=x(272),top=y(8),btm=y(232);
+        out.begin();
+        if(top)M5.Display.fillRect(0,0,320,top,ivory);
+        if(btm<240)M5.Display.fillRect(0,btm,320,240-btm,ivory);
+        if(l)M5.Display.fillRect(0,top,l,btm-top,ivory);
+        if(r<320)M5.Display.fillRect(r,top,320-r,btm-top,ivory);
+      }
+      drawn=true;drawnEpoch=version;drawnStep=cameraStep;
+    }
+    jl_step(&scene,now,mode,uint8_t(bits>>8),cameraStep?push_zoom_line:push_line,&out);
   }
-  xSemaphoreGive(drawMutex);
+    xSemaphoreGive(drawMutex);
 }

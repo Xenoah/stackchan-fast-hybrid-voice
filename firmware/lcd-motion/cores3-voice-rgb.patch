@@ -1,0 +1,109 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include "AvatarFaceController.h"
+ #include "JollyBridge.h"
++#include "sc_rgb_status.h"
+ extern "C" {
+ #include "jolly_lcd.h"
+ }
+@@ -489,7 +490,10 @@
+ 
+ // ゲーミングRGB有効時に、本体LEDを虹色でゆっくり循環させる（serviceApp から毎フレーム）。
+ // 顔(avatarFace)の虹色フェーズに色相を合わせて、画面とLEDの色を揃える。
++static bool voiceLedOwns = false;
++static uint32_t voiceLedErrorUntil = 0;
+ void updateGamingLed(uint32_t now) {
++  if (voiceLedOwns) return;
+   if (!configPortal.config().gamingRgb) {
+     return;
+   }
+@@ -807,7 +811,7 @@
+   speaking = true;
+   avatarFace.setExpression(m5avatar::Expression::Happy);
+   avatarFace.showStatus(phaseLabel, 0);
+-  showStatusLed(0, 0, 96); // 青色LED: TTS通信中
++  if (!voiceLedOwns) showStatusLed(0, 0, 96);
+ 
+   // 設定値からTTSリクエストを構築する
+   const AppConfig& appConfig = configPortal.config();
+@@ -823,11 +827,12 @@
+ 
+   if (success) {
+     avatarFace.resetToDefault();
+-    showStatusLed(0, 48, 0); // 緑色LED: 正常
++    if (!voiceLedOwns) showStatusLed(0, 48, 0);
+   } else {
+     avatarFace.setExpression(m5avatar::Expression::Angry);
+     avatarFace.showStatus("TTS ERROR", 2500);
+     avatarFace.returnToDefaultAfter(2500);
++    voiceLedErrorUntil=millis()+3000;
+     showStatusLed(96, 0, 0, 3000); // 赤色LED: エラー（3秒保持）
+     Serial.printf("TTS error: %s\n", ttsClient.lastError().c_str());
+   }
+@@ -916,6 +921,23 @@
+       (conversationActive && (micPhase==MicPhase::Capturing || micPhase==MicPhase::Request))
+           ? JL_LISTEN : JL_IDLE;
+   jolly_mode(inVoiceUI,faceState,level);
++  // The board RGB lamp is hardware status; the Jolly art has no lamp.
++  static int previousState=-1;
++  voiceLedOwns=inVoiceUI;
++  if(!inVoiceUI || (voiceLedErrorUntil && int32_t(millis()-voiceLedErrorUntil)<0)) {
++    previousState=-1;
++    return;
++  }
++  voiceLedErrorUntil=0;
++  const bool thinking=conversationActive && (micPhase==MicPhase::MuseWait ||
++       (micPhase==MicPhase::Request && netJob==NetJob::Poll));
++  const sc_led_state status=speaking ? SC_LED_SPEAKING : autoTalkPending ? SC_LED_WAIT_PC :
++      thinking ? SC_LED_THINKING : conversationActive ? SC_LED_LISTENING :
++      !wakeEnabled ? SC_LED_MUTED : SC_LED_STANDBY;
++  if(status==previousState)return;
++  previousState=status;
++  const sc_rgb c=sc_led_color(status);
++  showStatusLed(c.r,c.g,c.b);
+ }
+ 
+ void freeMic() {
+@@ -994,7 +1016,6 @@
+   topStartPending=false;
+   idlePromptAt=millis()+2600;
+   avatarFace.showStatus(message,2500);
+-  showStatusLed(0,48,0);
+ }
+ 
+ void restoreMicSpeaker() {
+@@ -1019,8 +1040,6 @@
+   M5.Speaker.end();
+   M5.Mic.setSampleRate(kRate);
+   avatarFace.showStatus(conversationActive ? "LISTENING | TAP STOP" : "STANDBY | TAP MUTE",0);
+-  if (conversationActive) showStatusLed(96,0,24);
+-  else showStatusLed(0,28,60);
+   if (!queueFrame()) {
+     restoreMicSpeaker(); freeMic(); micOff("MIC ERROR"); return false;
+   }
+@@ -1052,7 +1071,6 @@
+   autoTalkPending=true; autoTalkArmed=false;
+   bootWaitStarted=millis(); nextProbeAt=bootWaitStarted+700;
+   avatarFace.showStatus("WAITING FOR PC | MIC OFF",0);
+-  showStatusLed(22,22,56);
+ }
+ 
+ bool serviceAutoTalk() {
+@@ -1131,7 +1149,6 @@
+   micPhase=MicPhase::MuseWait;
+   nextPoll=millis()+delayMs;
+   avatarFace.showStatus("MUSE THINKING | TAP STOP",0);
+-  showStatusLed(32,16,72);
+ }
+ 
+ void playConversation(const char* text,const char* label) {
+@@ -1195,7 +1212,6 @@
+           restoreMicSpeaker();
+           if (conversationActive) {
+             avatarFace.showStatus("RECOGNIZING",0);
+-            showStatusLed(24,35,80);
+           }
+           // Keep the standby label and light steady while checking a name.
+           if (!beginNetJob(conversationActive ? NetJob::Hear : NetJob::Wake)) { freeMic(); micPhase=MicPhase::Idle; micOff("MIC ERROR"); }
