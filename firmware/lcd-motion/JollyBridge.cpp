@@ -67,13 +67,18 @@ static void push_line(void* cookie,int x,int y,int n,const uint16_t *row) {
 static void push_zoom_line(void* cookie,int x,int y,int n,const uint16_t *row) {
   auto* out=static_cast<transfer*>(cookie);
   const int x0=out->x0,y0=out->y0,w=out->w,h=out->h;
-  if(y<y0||y>=y0+h||x>=x0+w||x+n<=x0)return;
+  if(w<=0||h<=0||n<=0||n>JOLLY_S||!row||y<y0||y>=y0+h||x>=x0+w||x+n<=x0)return;
   int left=x<x0?x0:x,right=x+n>x0+w?x0+w:x+n;
   auto ceil_div=[](int k,int q){return (k+q-1)/q;};
   int dx0=ceil_div((left-x0)*320,w),dx1=ceil_div((right-x0)*320,w);
   int dy0=ceil_div((y-y0)*240,h),dy1=ceil_div((y-y0+1)*240,h);
   static uint16_t line[320]; // single avatar draw task
-  for(int dx=dx0;dx<dx1;dx++)line[dx-dx0]=row[x0+dx*w/320-x];
+  if(dx0<0||dx1>320||dx1<=dx0||dy0<0||dy1>240||dy1<=dy0)return;
+  for(int dx=dx0;dx<dx1;dx++){
+    const int src=x0+dx*w/320-x;
+    if(src<0||src>=n)return;
+    line[dx-dx0]=row[src];
+  }
   out->begin();
   for(int dy=dy0;dy<dy1;dy++)M5.Display.pushImage(dx0,dy,dx1-dx0,1,line);
 }

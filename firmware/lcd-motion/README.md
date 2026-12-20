@@ -1,6 +1,6 @@
 # StackChan LCD motion prototype
 
-> **Hardware hold:** The combined close-up and board RGB candidate passed PC tests and the CoreS3 build, but repeatedly rebooted with PANIC on the physical CoreS3 while starting the voice UI. The prior full-color firmware (without the new camera/RGB integration) was restored. Do not deploy this combined candidate until the failing path is isolated.
+> **Do not deploy the earlier unguarded build.** It repeatedly rebooted with PANIC while starting the voice UI and was rolled back. The guarded revision below reached standby and completed an initial automated TTS cycle on one CoreS3; an extended run is separate. The exact PANIC site has not been captured.
 
 C11 RGB565 compositor and an ESP32-S3 display adapter reference. The on-device build keeps drawing in the existing avatar task and leaves the existing voice pipeline intact. The HUD is not part of this build.
 
@@ -30,3 +30,7 @@ The C color table is in sc_rgb_status.c. The companion cores3-voice-rgb.patch in
 The renderer keeps the original full-color RGB565 source, not pixel art. The CoreS3 adapter eases the camera to a face close-up during speech and back afterward, using six bounded redraw steps per transition. Once framing settles, it sends only changed mouth spans; mouth aperture tracks the measured TTS playback level. Other modes keep the existing framing. The visual source and real firmware image remain local.
 
 The Windows host tests exercise idle and listening redraws, a forced redraw on reframing, and closed, soft and strong synthetic mouth levels. ESP32-S3 build results do not measure the physical screen, LED, or audio timing.
+
+## Guarded CoreS3 startup
+
+Use avatar-draw-stack.patch within the M5Stack-Avatar v0.10.0 dependency checkout as well as the main firmware integration patch. The ESP-IDF display task receives 4096 bytes rather than 2048, and the display scanline uses a single static buffer. The RGB and custom display paths activate only after the voice relay is ready. RGB updates are moved out of the playback-service callback; zoom spans are bounded to the panel. These modifications address possible startup failure paths, not a confirmed individual cause.

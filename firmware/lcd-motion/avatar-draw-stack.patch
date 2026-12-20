@@ -1,0 +1,9 @@
+--- a/src/Avatar.cpp
++++ b/src/Avatar.cpp
+@@ -181,5 +181,5 @@
+   xTaskCreateUniversal(drawLoop,        /* Function to implement the task */
+                        "drawLoop",      /* Name of the task */
+-                       2048,            /* Stack size in words */
++                       4096,            /* ESP-IDF task stack bytes: LCD/Jolly headroom */
+                        ctx,             /* Task input parameter */
+                        1,               /* Priority of the task */

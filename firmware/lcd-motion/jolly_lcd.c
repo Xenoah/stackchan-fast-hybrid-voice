@@ -48,7 +48,7 @@ bool jl_step(jl *j,uint32_t ms,jl_mode mode,uint8_t level,jl_push push,void *ctx
  else{include_row(j->frame,&first,&last);include_row(f,&first,&last);}
  unsigned p=of[f],end=of[f+1];
  unsigned old=j->started?of[j->frame]:0,end_old=j->started?of[j->frame+1]:0;
- uint16_t buf[JOLLY_S]; /* With DMA the adapter copies into one of its own buffers. */
+ static uint16_t buf[JOLLY_S]; /* With DMA the adapter copies into one of its own buffers. */
  for(int y=first;y<=last;y++){
   unsigned at=(unsigned)y*JOLLY_S;
   unsigned lo=JOLLY_S,hi=0,from=p;
