@@ -51,3 +51,10 @@ The interaction reference was the [Meta product guide](https://www.meta.com/help
 ## Wake earcon
 
 On the guarded motion build, apply wake-earcon.patch and copy sc_wake_earcon.h into src. The original 42 ms tone plays once before each new name- or tap-started conversation, not on rearm or standby. It does not override another sound or change master volume. The capture starts after speaker drain and at least 24 ms of settling; a stalled cue is stopped after a bounded wait. Existing response playback and lip-sync stay unchanged.
+
+## Nod planner (simulation only)
+
+sc_nod.c is a portable, actuator-free planner for a short 2.5-degree pitch gesture after a completed reply. It requires a certified baseline, preserves yaw, checks limits with margin, rate-limits and supports cancellation. The real servo adapter and binaries are deliberately not included or deployed: this source does not switch a servo on or verify commissioning, torque release, or a particular unit's mechanical clearance.
+
+    cc -std=c11 -Wall -Wextra -Werror sc_nod.c test_nod.c -o /tmp/stackchan-nod-test
+    /tmp/stackchan-nod-test
