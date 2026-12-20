@@ -41,3 +41,9 @@ The separate LCD build previews up to two lines of the reply in a bottom speech 
 
     cc -std=c11 -Wall -Wextra -Werror sc_bubble.c test_bubble.c -o /tmp/stackchan-bubble-test
     /tmp/stackchan-bubble-test
+
+## Charm-inspired conversation motion
+
+Apply charm-adaptive-motions.patch on top of the guarded build with listening-yellow.patch. This standalone motion branch is separate from the reply bubble. Capture and recognition use a small attention move. Waiting for a reply uses a short asymmetric look, then settles, including during repeated polling. Speech keeps the PCM-driven mouth and close-up, followed by easing back to idle. This does not indicate external tool use, alter the voice relay, change the board LED, or move servos. The same display task handles the extra frames.
+
+The interaction reference was the [Meta product guide](https://www.meta.com/help/muse-charm/1181480467640620/), [Meta product announcement](https://about.fb.com/news/2026/12/meet-muse-charm-the-on-the-go-device-made-just-for-your-muse/), and [Impress Watch hands-on](https://www.watch.impress.co.jp/docs/review/review/2162522.html). No third-party media or character assets are included in this patch.

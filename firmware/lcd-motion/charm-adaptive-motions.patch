@@ -1,0 +1,100 @@
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -919,9 +919,12 @@
+       && !modeMenuOpen && !settingsInfoOpen && currentMode==AppMode::LocalLlm;
+   const uint8_t level=static_cast<uint8_t>(constrain(currentMouthOpen,0,100)*255/100);
+   const auto faceState=speaking ? JL_SPEAK :
+-      (conversationActive && (micPhase==MicPhase::Capturing || micPhase==MicPhase::Request))
++      (conversationActive && (micPhase==MicPhase::Capturing ||
++           (micPhase==MicPhase::Request && netJob==NetJob::Hear)))
+           ? JL_LISTEN : JL_IDLE;
+-  jolly_mode(inVoiceUI && relaySeenReady,faceState,level);
++  const bool thinking=conversationActive && (micPhase==MicPhase::MuseWait ||
++       (micPhase==MicPhase::Request && netJob==NetJob::Poll));
++  jolly_mode(inVoiceUI && relaySeenReady,faceState,level,thinking);
+ }
+ 
+ void updateVoiceLed() {
+diff --git a/src/JollyBridge.cpp b/src/JollyBridge.cpp
+--- a/src/JollyBridge.cpp
++++ b/src/JollyBridge.cpp
+@@ -17,15 +17,17 @@
+ static jl scene{};
+ static bool drawn=false;
+ static int cameraStep=0, drawnStep=-1; // one actor, no additional task
+-static uint32_t cameraTick=0;
++static uint32_t cameraTick=0, motionSince=0;
++static uint8_t previousMotion=255;
++static int drawnX=-1, drawnY=-1, drawnW=-1, drawnH=-1;
+ static constexpr uint8_t ease[7]={0,7,26,50,74,93,100};
+ static uint32_t drawnEpoch=0;
+ 
+ void jolly_bridge_init() {
+   drawMutex=xSemaphoreCreateMutexStatic(&mutexMem);
+ }
+-void jolly_mode(bool enabled,uint8_t mode,uint8_t pcm) {
+-  const auto bits=(enabled?0x10000u:0u)|(uint32_t(pcm)<<8)|mode;
++void jolly_mode(bool enabled,uint8_t mode,uint8_t pcm,bool thinking) {
++  const auto bits=(enabled?0x10000u:0u)|(thinking?0x20000u:0u)|(uint32_t(pcm)<<8)|mode;
+   voiceState.store(bits,std::memory_order_relaxed);
+ }
+ void jolly_pause_begin() {
+@@ -113,6 +115,9 @@
+     const auto mode=static_cast<jl_mode>(bits&0xffu);
+     const bool speaking=mode==JL_SPEAK;
+     const uint32_t now=millis();
++    const uint8_t motion=speaking?3:(bits&0x20000u)?2:mode==JL_LISTEN?1:0;
++    if(motion!=previousMotion){previousMotion=motion;motionSince=now;}
++    const uint32_t age=now-motionSince;
+     const int target=speaking?6:0;
+     if(cameraStep!=target && now-cameraTick>=65) {
+       cameraStep+=target>cameraStep?1:-1;
+@@ -120,9 +125,22 @@
+     }
+     const int t=ease[cameraStep];
+     out.x0=91*t/100;out.y0=15*t/100;out.w=320-182*t/100;out.h=240-137*t/100;
+-    if(!drawn||drawnEpoch!=version||drawnStep!=cameraStep){
++    // Short settle on turn entry, then brief asymmetric thinking holds.
++    // Change framing only a few times; steady poses keep incremental updates.
++    if(!cameraStep && motion==1) {
++      const int n=age<100?0:age<650?2:1;
++      out.x0=4*n;out.y0=3*n;out.w=320-8*n;out.h=240-6*n;
++    }else if(!cameraStep && motion==2){
++      const int beats[]={0,1,2,1,0};
++      const unsigned i=age<2200?age/440:0;
++      const int b=beats[i];
++      out.x0=2+2*b;out.y0=1+b;out.w=312;out.h=234;
++    }
++    const bool transformed=out.x0||out.y0||out.w!=320||out.h!=240;
++    if(!drawn||drawnEpoch!=version||drawnStep!=cameraStep||
++       drawnX!=out.x0||drawnY!=out.y0||drawnW!=out.w||drawnH!=out.h){
+       if(!drawn||drawnEpoch!=version)jl_init(&scene); else jl_force_redraw(&scene);
+-      if(!cameraStep)border(out);
++      if(!transformed)border(out);
+       else {
+         auto x=[&](int a){return constrain(((a-out.x0)*320+out.w-1)/out.w,0,320);};
+         auto y=[&](int a){return constrain(((a-out.y0)*240+out.h-1)/out.h,0,240);};
+@@ -135,8 +153,9 @@
+         if(r<320)M5.Display.fillRect(r,top,320-r,btm-top,ivory);
+       }
+       drawn=true;drawnEpoch=version;drawnStep=cameraStep;
++      drawnX=out.x0;drawnY=out.y0;drawnW=out.w;drawnH=out.h;
+     }
+-    jl_step(&scene,now,mode,uint8_t(bits>>8),cameraStep?push_zoom_line:push_line,&out);
++    jl_step(&scene,now,mode,uint8_t(bits>>8),transformed?push_zoom_line:push_line,&out);
+   }
+     xSemaphoreGive(drawMutex);
+ }
+diff --git a/src/JollyBridge.h b/src/JollyBridge.h
+--- a/src/JollyBridge.h
++++ b/src/JollyBridge.h
+@@ -2,7 +2,7 @@
+ #include <cstdint>
+ /* Called by the existing loop; all LCD traffic stays on Avatar::drawLoop. */
+ void jolly_bridge_init();
+-void jolly_mode(bool enabled, uint8_t mode, uint8_t pcm);
++void jolly_mode(bool enabled, uint8_t mode, uint8_t pcm, bool thinking);
+ void jolly_pause_begin();
+ void jolly_pause_end();
+ void jolly_resume();
