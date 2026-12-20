@@ -1,5 +1,7 @@
 # StackChan LCD motion prototype
 
+> **Hardware hold:** The combined close-up and board RGB candidate passed PC tests and the CoreS3 build, but repeatedly rebooted with PANIC on the physical CoreS3 while starting the voice UI. The prior full-color firmware (without the new camera/RGB integration) was restored. Do not deploy this combined candidate until the failing path is isolated.
+
 C11 RGB565 compositor and an ESP32-S3 display adapter reference. The on-device build keeps drawing in the existing avatar task and leaves the existing voice pipeline intact. The HUD is not part of this build.
 
 Muse artwork, clips, derived pixel data and production firmware are not distributed. The included fixture has only original test color spans; it is for testing only. To integrate a permitted local asset, supply a private trusted jolly_asset.inc alongside jolly_lcd.c (271 frame offsets for 270 frames; each patch is a row-local RGB565 span). The adapter is a reference for the v1.1.5 avatar task: register the GNU linker wrap for m5avatar::Face::draw, feed mode and PCM level from the existing loop, and invoke the pause/resume hooks around menu transitions. This is not a standalone firmware image.
