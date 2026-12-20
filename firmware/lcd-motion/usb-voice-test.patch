@@ -1,0 +1,186 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 6fb7d49..38ce0ae 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -23,6 +23,7 @@
+ #include "JollyBridge.h"
+ #include "jolly_hold.h"
+ #include "sc_capture_endpoint.h"
++#include "sc_usb_voice_test.h"
+ #include "sc_wake_earcon.h"
+ #include "sc_rgb_status.h"
+ extern "C" {
+@@ -748,10 +749,11 @@ void updateLipSync() {
+ // メインループで毎フレーム呼ぶサービス関数。
+ // 全サブシステムの更新処理をまとめて実行する。
+ // TTS再生中もこれを呼ぶことで、Webサーバの応答などを継続する。
+-namespace { void checkPlaybackTap(); void updateJollyMode(); void updateVoiceLed(); }
++namespace { void checkPlaybackTap(); void updateJollyMode(); void updateVoiceLed(); void serviceUsbVoiceTest(bool allowStart); }
+ 
+ void serviceApp() {
+   checkPlaybackTap();
++  if (speaking) serviceUsbVoiceTest(false);
+   M5StackChan.update();    // タッチセンサ・ボタン・LED等の更新
+   configPortal.update();   // Webサーバのリクエスト処理
+   avatarFace.update();     // アバターのステータス・まばたき・ショーケース更新
+@@ -906,6 +908,9 @@ bool conversationActive = false, newTapArmed = false, micPlayback = false;
+ bool autoTalkPending = false, autoTalkArmed = false, voiceStarted = false;
+ bool wakeEnabled = true, topStartPending = false;
+ bool fillerPlayed = false;
++bool usbTestArmed = false;
++uint32_t usbTestStarted = 0;
++sc_usb_test_parser usbTestParser{};
+ bool discardScreenRelease = false;
+ uint32_t idlePromptAt = 0; bool relaySeenReady = false;
+ const char* micPlaybackState = "speaking";
+@@ -1030,6 +1035,7 @@ void micNet(void*) {
+ }
+ 
+ void micOff(const char* message) {
++  usbTestArmed=false;
+   fillerPlayed=false;
+   conversationActive=false;
+   wakeEnabled=false;
+@@ -1152,6 +1158,58 @@ void requestTopStart() {
+   startMic();
+ }
+ 
++void stopUsbVoiceTest() {
++  if (!usbTestArmed) return;
++  micOff("TEST OFF | MIC OFF");
++  // The worker owns the buffer if a request is already in flight.
++  if (micPhase==MicPhase::Capturing) { restoreMicSpeaker(); freeMic(); }
++  if (micPhase!=MicPhase::Request) micPhase=MicPhase::Idle;
++}
++
++void serviceUsbVoiceTest(bool allowStart) {
++#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE == 1 && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT == 1
++  if (usbTestArmed && (sc_usb_test_expired(usbTestStarted,millis()) ||
++                      !correctRelay() || currentMode!=AppMode::LocalLlm)) {
++    stopUsbVoiceTest();
++  }
++  const auto reply=[](const char* state) {
++    // State changes do not depend on the host reading acknowledgements.
++    if (Serial.availableForWrite() >= 16) Serial.println(state);
++  };
++  // Fixed work per call and no waiting for further bytes. No audio on USB.
++  for (unsigned i=0; i<48 && Serial.available()>0; ++i) {
++    const int c=Serial.read();
++    if (c<0) break;
++    switch (sc_usb_test_feed(&usbTestParser,static_cast<char>(c))) {
++      case SC_USB_TEST_STATE:
++        reply(usbTestArmed ? "SC-TEST ON" : "SC-TEST OFF"); break;
++      case SC_USB_TEST_STOP:
++        stopUsbVoiceTest(); reply("SC-TEST OFF"); break;
++      case SC_USB_TEST_START: {
++        int16_t x=0,y=0;
++        // Do not take over an existing user turn, a held touch, or an HTTP callback.
++        if (!allowStart || usbTestArmed || conversationActive || speaking ||
++            pendingApiSpeak || !relaySeenReady || !correctRelay() || autoTalkPending ||
++            topStartPending || modeMenuOpen || settingsInfoOpen || configPortal.isPortalActive() ||
++            currentMode!=AppMode::LocalLlm || M5.Display.getTouch(&x,&y) ||
++            (micPhase!=MicPhase::Idle && micPhase!=MicPhase::Capturing)) {
++          reply("SC-TEST BUSY"); break;
++        }
++        usbTestArmed=true;
++        usbTestStarted=millis();
++        requestTopStart();
++        if (!conversationActive) stopUsbVoiceTest();
++        reply(usbTestArmed ? "SC-TEST ON" : "SC-TEST OFF");
++        break;
++      }
++      default: break;
++    }
++  }
++#else
++  (void)allowStart;
++#endif
++}
++
+ void enableWakeFromScreen() {
+   if (!correctRelay()) { micOff("MIC: CHECK LAN"); return; }
+   wakeEnabled=true;
+@@ -1164,6 +1222,7 @@ void checkPlaybackTap() {
+   int16_t x=0,y=0;
+   if (!M5.Display.getTouch(&x,&y)) newTapArmed=true;
+   else if (newTapArmed) {
++    usbTestArmed=false;
+     conversationActive=false;
+     wakeEnabled=false;
+     topStartPending=false;
+@@ -1795,6 +1854,7 @@ void setup() {
+ 
+ // メインループ。約5ms間隔で繰り返し実行される。
+ void loop() {
++  serviceUsbVoiceTest(true);
+   serviceApp();
+   if (M5StackChan.TouchSensor.wasSingleClicked()) requestTopStart();
+   const bool micHandled = serviceMic();
+diff --git a/src/sc_usb_voice_test.h b/src/sc_usb_voice_test.h
+new file mode 100644
+index 0000000..8287dfd
+--- /dev/null
++++ b/src/sc_usb_voice_test.h
+@@ -0,0 +1,38 @@
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++#ifdef __cplusplus
++#define SC_USB_CONST constexpr
++#else
++#define SC_USB_CONST static inline
++#endif
++
++enum { SC_USB_TEST_MS=25000, SC_USB_TEST_MAX=13 };
++typedef enum { SC_USB_TEST_NONE, SC_USB_TEST_START, SC_USB_TEST_STOP, SC_USB_TEST_STATE } sc_usb_test_cmd;
++typedef struct { char line[SC_USB_TEST_MAX]; uint8_t size; bool invalid, cr; } sc_usb_test_parser;
++
++SC_USB_CONST bool sc_usb_test_expired(uint32_t start, uint32_t now) {
++    return (uint32_t)(now-start)>=SC_USB_TEST_MS;
++}
++SC_USB_CONST bool sc_usb_test_match(const sc_usb_test_parser*p,const char*s) {
++    unsigned i=0;
++    for (; i<p->size; ++i) if (!s[i] || p->line[i]!=s[i]) return false;
++    return s[i]==0;
++}
++SC_USB_CONST sc_usb_test_cmd sc_usb_test_feed(sc_usb_test_parser*p,char c) {
++    if (c=='\n') {
++        sc_usb_test_cmd cmd=SC_USB_TEST_NONE;
++        if (!p->invalid) {
++            if (sc_usb_test_match(p,"SC-TEST START")) cmd=SC_USB_TEST_START;
++            else if (sc_usb_test_match(p,"SC-TEST STOP")) cmd=SC_USB_TEST_STOP;
++            else if (sc_usb_test_match(p,"SC-TEST STATE")) cmd=SC_USB_TEST_STATE;
++        }
++        p->size=0; p->invalid=false; p->cr=false;
++        return cmd;
++    }
++    if (!p->cr && c=='\r') p->cr=true;
++    else if (p->cr || c<32 || c>126 || p->size>=SC_USB_TEST_MAX) p->invalid=true;
++    else if (!p->invalid) p->line[p->size++]=c;
++    return SC_USB_TEST_NONE;
++}
++#undef SC_USB_CONST
+diff --git a/test/usb-voice-test-cases.cpp b/test/usb-voice-test-cases.cpp
+new file mode 100644
+index 0000000..b60e4c2
+--- /dev/null
++++ b/test/usb-voice-test-cases.cpp
+@@ -0,0 +1,18 @@
++#include "sc_usb_voice_test.h"
++constexpr sc_usb_test_cmd cmd(const char* text) {
++    sc_usb_test_parser p{}; sc_usb_test_cmd r=SC_USB_TEST_NONE;
++    for (;*text;++text) {auto x=sc_usb_test_feed(&p,*text); if(x!=SC_USB_TEST_NONE) r=x;}
++    return r;
++}
++static_assert(cmd("SC-TEST START\n")==SC_USB_TEST_START);
++static_assert(cmd("SC-TEST STOP\r\n")==SC_USB_TEST_STOP);
++static_assert(cmd("SC-TEST STATE\n")==SC_USB_TEST_STATE);
++static_assert(cmd("SC-TEST START")==SC_USB_TEST_NONE);
++static_assert(cmd("xxSC-TEST START\n")==SC_USB_TEST_NONE);
++static_assert(cmd("SC-TEST STARTx\n")==SC_USB_TEST_NONE);
++static_assert(cmd("SC-TE\rST START\n")==SC_USB_TEST_NONE);
++static_assert(cmd("sc-test start\n")==SC_USB_TEST_NONE);
++static_assert(cmd("garbage row too long\r\nSC-TEST STOP\n")==SC_USB_TEST_STOP);
++static_assert(!sc_usb_test_expired(100,25099));
++static_assert(sc_usb_test_expired(100,25100));
++static_assert(sc_usb_test_expired(0xfffffff0u,24984));
