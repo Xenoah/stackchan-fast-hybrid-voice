@@ -58,3 +58,7 @@ sc_nod.c is a portable, actuator-free planner for a short 2.5-degree pitch gestu
 
     cc -std=c11 -Wall -Wextra -Werror sc_nod.c test_nod.c -o /tmp/stackchan-nod-test
     /tmp/stackchan-nod-test
+
+## Keep the close-up across reply phases
+
+Apply filler-zoom-hold.patch on top of guarded Charm motion and wake earcon. When filler playback succeeds, the camera holds its close-up during the asynchronous answer wait, using a closed-mouth frame. It remains close for the spoken answer and releases on final playback completion, cancellation, link error or timeout. No change to TTS, the microphone LED or the servo is required.

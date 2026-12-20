@@ -239,10 +239,15 @@ def main():
     parser.add_argument("--listen-host",required=True,type=lan_address)
     parser.add_argument("--device-ip",required=True,type=lan_address)
     parser.add_argument("--port",type=int,default=50022)
+    parser.add_argument("--chibi-tts",action="store_true",help="Use local chibi TTS with VOICEVOX fallback")
     a=parser.parse_args()
     if a.listen_host==a.device_ip or not 1024<=a.port<=65535:
         parser.error("Different LAN addresses and a port between 1024 and 65535 are required")
-    with ThreadingHTTPServer((a.listen_host,a.port),Handler) as srv:
+    handler=Handler
+    if a.chibi_tts:
+        from stackchan_chibi import install
+        handler=install(Handler,lambda _text: None,CACHED_WAV)
+    with ThreadingHTTPServer((a.listen_host,a.port),handler) as srv:
         srv.robot=a.device_ip
         threading.Thread(target=warm,name="filler-audio",daemon=True).start()
         print("Relay ready: StackChan Fast Hybrid Voice",flush=True)

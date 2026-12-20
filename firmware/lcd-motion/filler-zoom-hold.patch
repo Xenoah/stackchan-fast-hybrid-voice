@@ -1,0 +1,222 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 2b8e0c3..12a5d33 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include "AvatarFaceController.h"
+ #include "JollyBridge.h"
++#include "jolly_hold.h"
+ #include "sc_wake_earcon.h"
+ #include "sc_rgb_status.h"
+ extern "C" {
+@@ -799,9 +800,9 @@ void serviceApp() {
+ // simple_wav エンジンではこの text がそのまま Gateway の /synthesis に POST される。
+ //   - 設定テキスト "__REASK_LAST__"（Aボタン）→ Gateway が最後の質問を再LLM処理
+ //   - "__CURRENT__"（/api/speak 既定）→ Gateway が current.wav を返す
+-void speakText(const String& text,const char* phaseLabel="SPEAKING") {
++bool speakText(const String& text,const char* phaseLabel="SPEAKING") {
+   if (speaking || !configPortal.isConnected()) {
+-    return;
++    return false;
+   }
+ 
+   // ショーケースモード中は一旦停止する
+@@ -840,6 +841,7 @@ void speakText(const String& text,const char* phaseLabel="SPEAKING") {
+   }
+ 
+   speaking = false;
++  return success;
+ }
+ 
+ // 設定された「Text to speak」をTTSで読み上げる（Aボタン・頭タッチ用）。
+@@ -901,6 +903,7 @@ MicPhase micPhase = MicPhase::Idle;
+ bool conversationActive = false, newTapArmed = false, micPlayback = false;
+ bool autoTalkPending = false, autoTalkArmed = false, voiceStarted = false;
+ bool wakeEnabled = true, topStartPending = false;
++bool fillerPlayed = false;
+ bool discardScreenRelease = false;
+ uint32_t idlePromptAt = 0; bool relaySeenReady = false;
+ const char* micPlaybackState = "speaking";
+@@ -925,7 +928,9 @@ void updateJollyMode() {
+           ? JL_LISTEN : JL_IDLE;
+   const bool thinking=conversationActive && (micPhase==MicPhase::MuseWait ||
+        (micPhase==MicPhase::Request && netJob==NetJob::Poll));
+-  jolly_mode(inVoiceUI && relaySeenReady,faceState,level,thinking);
++  const bool hold=jolly_keep_filler_zoom(fillerPlayed,conversationActive,thinking,
++                                       configPortal.isConnected(),millis()-turnStarted);
++  jolly_mode(inVoiceUI && relaySeenReady,faceState,level,thinking,hold);
+ }
+ 
+ void updateVoiceLed() {
+@@ -1023,6 +1028,7 @@ void micNet(void*) {
+ }
+ 
+ void micOff(const char* message) {
++  fillerPlayed=false;
+   conversationActive=false;
+   wakeEnabled=false;
+   topStartPending=false;
+@@ -1165,6 +1171,7 @@ void checkPlaybackTap() {
+ }
+ 
+ void nextMicTurn(uint32_t delayMs) {
++  fillerPlayed=false;
+   micPhase=MicPhase::Pause; micResumeAt=millis()+delayMs;
+ }
+ 
+@@ -1179,11 +1186,12 @@ void waitMuse(uint32_t delayMs) {
+   avatarFace.showStatus("MUSE THINKING | TAP STOP",0);
+ }
+ 
+-void playConversation(const char* text,const char* label) {
++bool playConversation(const char* text,const char* label) {
+   micPlaybackState = strcmp(label,"FAST ACK")==0 ? "fast_ack" : (strcmp(label,"MUSE REPLY")==0 ? "muse_reply" : "quick_reply");
+   micPlayback=true;
+-  speakText(String(text),label);
++  const bool success=speakText(String(text),label);
+   micPlayback=false;
++  return success;
+ }
+ 
+ bool serviceMic() {
+@@ -1206,7 +1214,7 @@ bool serviceMic() {
+     return true;
+   }
+   if (micPhase==MicPhase::MuseWait) {
+-    if (millis()-turnStarted>=42000 || !correctRelay()) {
++    if (millis()-turnStarted>=JOLLY_MUSE_TIMEOUT_MS || !correctRelay()) {
+       micPhase=MicPhase::Idle; micOff("MUSE TIMEOUT"); return true;
+     }
+     if (static_cast<int32_t>(millis()-nextPoll)>=0 && !beginNetJob(NetJob::Poll)) {
+@@ -1279,10 +1287,12 @@ bool serviceMic() {
+     memcpy(activeTurn,r.text,16); activeTurn[16]=0;
+     turnStarted=millis();
+     micLastSpeech=turnStarted;
+-    if (r.text[17]) playConversation(r.text+17,"FAST ACK");
++    fillerPlayed=r.text[17] && playConversation(r.text+17,"FAST ACK");
+     if (conversationActive) waitMuse(0); else micOff("MIC OFF");
++    updateJollyMode(); // publish hold without an intermediate wide frame
+   } else if (r.code==200 && r.text[0]) {
+     playConversation(r.text,first?"QUICK REPLY":"MUSE REPLY");
++    fillerPlayed=false;
+     micLastSpeech=millis();
+     if (conversationActive) nextMicTurn(420); else micOff("MIC OFF");
+   } else if (r.code==204 && !first) waitMuse(200);
+diff --git a/src/JollyBridge.cpp b/src/JollyBridge.cpp
+index 1b1c4d0..4c14307 100644
+--- a/src/JollyBridge.cpp
++++ b/src/JollyBridge.cpp
+@@ -8,7 +8,7 @@ extern "C" {
+ #include "jolly_lcd.h"
+ }
+ 
+-// Single atomic snapshot: bit 16 enable, 8..15 PCM amplitude, 0..7 mode.
++// One atomic snapshot: 18 hold, 17 think, 16 enable, 8..15 PCM, 0..7 mode.
+ static std::atomic<uint32_t> voiceState{0};
+ static std::atomic<bool> menuPaused{false};
+ static std::atomic<uint32_t> screenEpoch{0};
+@@ -26,8 +26,8 @@ static uint32_t drawnEpoch=0;
+ void jolly_bridge_init() {
+   drawMutex=xSemaphoreCreateMutexStatic(&mutexMem);
+ }
+-void jolly_mode(bool enabled,uint8_t mode,uint8_t pcm,bool thinking) {
+-  const auto bits=(enabled?0x10000u:0u)|(thinking?0x20000u:0u)|(uint32_t(pcm)<<8)|mode;
++void jolly_mode(bool enabled,uint8_t mode,uint8_t pcm,bool thinking,bool hold) {
++  const auto bits=(enabled?0x10000u:0u)|(thinking?0x20000u:0u)|(hold?0x40000u:0u)|(uint32_t(pcm)<<8)|mode;
+   voiceState.store(bits,std::memory_order_relaxed);
+ }
+ void jolly_pause_begin() {
+@@ -112,13 +112,15 @@ extern "C" void __wrap__ZN8m5avatar4Face4drawEPNS_11DrawContextE(Face* face,Draw
+   }else{
+     transfer out;
+     const auto version=screenEpoch.load(std::memory_order_relaxed);
+-    const auto mode=static_cast<jl_mode>(bits&0xffu);
+-    const bool speaking=mode==JL_SPEAK;
++    const auto rawMode=static_cast<jl_mode>(bits&0xffu);
++    const bool speaking=rawMode==JL_SPEAK;
++    const bool hold=!speaking && (bits&0x40000u);
++    const auto mode=hold?JL_HOLD:rawMode;
+     const uint32_t now=millis();
+     const uint8_t motion=speaking?3:(bits&0x20000u)?2:mode==JL_LISTEN?1:0;
+     if(motion!=previousMotion){previousMotion=motion;motionSince=now;}
+     const uint32_t age=now-motionSince;
+-    const int target=speaking?6:0;
++    const int target=(speaking||hold)?6:0;
+     if(cameraStep!=target && now-cameraTick>=65) {
+       cameraStep+=target>cameraStep?1:-1;
+       cameraTick=now;
+diff --git a/src/JollyBridge.h b/src/JollyBridge.h
+index 0d43bb8..f13d49f 100644
+--- a/src/JollyBridge.h
++++ b/src/JollyBridge.h
+@@ -2,7 +2,7 @@
+ #include <cstdint>
+ /* Called by the existing loop; all LCD traffic stays on Avatar::drawLoop. */
+ void jolly_bridge_init();
+-void jolly_mode(bool enabled, uint8_t mode, uint8_t pcm, bool thinking);
++void jolly_mode(bool enabled, uint8_t mode, uint8_t pcm, bool thinking, bool hold);
+ void jolly_pause_begin();
+ void jolly_pause_end();
+ void jolly_resume();
+diff --git a/src/jolly_lcd.c b/src/jolly_lcd.c
+index 45c6b46..4a8d6c9 100644
+--- a/src/jolly_lcd.c
++++ b/src/jolly_lcd.c
+@@ -8,6 +8,7 @@ void jl_force_redraw(jl *j){j->force=true;}
+ static uint16_t choose(jl *j,uint32_t ms,jl_mode mode,uint8_t level){
+  if(!j->started||mode!=j->mode){j->mode_since=ms;j->mode=mode;j->mouth_q8=0;}
+  uint32_t t=ms-j->mode_since;
++ if(mode==JL_HOLD)return 90u; /* Same closed pose as silent TTS. */
+  if(mode==JL_IDLE)return (uint16_t)((t%3000u)*3u/100u);
+  if(mode==JL_LISTEN)return (uint16_t)(180u+(t>=3000u?89u:t*3u/100u));
+  /* Both opening transitions occupy about 100 ms in the provided clip.
+diff --git a/src/jolly_lcd.h b/src/jolly_lcd.h
+index 4d80576..3d0502c 100644
+--- a/src/jolly_lcd.h
++++ b/src/jolly_lcd.h
+@@ -3,7 +3,7 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ enum { JOLLY_LCD_W=320, JOLLY_LCD_H=240, JOLLY_X=48, JOLLY_Y=8, JOLLY_S=224 };
+-typedef enum { JL_IDLE, JL_LISTEN, JL_SPEAK } jl_mode;
++typedef enum { JL_IDLE, JL_LISTEN, JL_SPEAK, JL_HOLD } jl_mode;
+ typedef struct { uint32_t mode_since, last_ms; uint16_t frame, mouth_q8; jl_mode mode; bool started, force; } jl;
+ typedef void (*jl_push)(void *, int x, int y, int n, const uint16_t *row);
+ /* Synchronous push must copy/consume the row before returning; enqueue DMA with owned buffers. */
+diff --git a/src/jolly_hold.h b/src/jolly_hold.h
+new file mode 100644
+index 0000000..17809f0
+--- /dev/null
++++ b/src/jolly_hold.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <stdint.h>
++#include <stdbool.h>
++
++enum { JOLLY_MUSE_TIMEOUT_MS = 42000 };
++#ifdef __cplusplus
++constexpr
++#else
++static inline
++#endif
++bool jolly_keep_filler_zoom(bool played, bool active, bool waiting_or_polling,
++                          bool connected, uint32_t age_ms) {
++    return played && active && waiting_or_polling && connected &&
++           age_ms < JOLLY_MUSE_TIMEOUT_MS;
++}
+diff --git a/test/jolly_hold_cases.cpp b/test/jolly_hold_cases.cpp
+new file mode 100644
+index 0000000..459a99e
+--- /dev/null
++++ b/test/jolly_hold_cases.cpp
+@@ -0,0 +1,9 @@
++#include "jolly_hold.h"
++static_assert(jolly_keep_filler_zoom(true,true,true,true,0)); // successful filler -> wait
++static_assert(jolly_keep_filler_zoom(true,true,true,true,41999)); // poll/retry
++static_assert(!jolly_keep_filler_zoom(false,true,true,true,0)); // no/failed filler
++static_assert(!jolly_keep_filler_zoom(true,false,true,true,0)); // cancelled by touch
++static_assert(!jolly_keep_filler_zoom(true,true,false,true,0)); // reply ended, pause/capture
++static_assert(!jolly_keep_filler_zoom(true,true,true,false,0)); // disconnected
++static_assert(!jolly_keep_filler_zoom(true,true,true,true,42000)); // timeout during poll
++static_assert(jolly_keep_filler_zoom(true,true,true,true,uint32_t(20)-uint32_t(0xfffffff0)));
