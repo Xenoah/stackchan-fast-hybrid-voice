@@ -1,0 +1,15 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index fd0d366..ff36f23 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -938,7 +938,9 @@ void updateVoiceLed() {
+   const bool thinking=conversationActive && (micPhase==MicPhase::MuseWait ||
+        (micPhase==MicPhase::Request && netJob==NetJob::Poll));
+   const sc_led_state status=speaking ? SC_LED_SPEAKING : autoTalkPending ? SC_LED_WAIT_PC :
+-      thinking ? SC_LED_THINKING : conversationActive ? SC_LED_LISTENING :
++      thinking ? SC_LED_THINKING :
++      (conversationActive && (micPhase==MicPhase::Capturing ||
++            (micPhase==MicPhase::Request && netJob==NetJob::Hear))) ? SC_LED_LISTENING :
+       !wakeEnabled ? SC_LED_MUTED : SC_LED_STANDBY;
+   if(status==previousState)return;
+   previousState=status;

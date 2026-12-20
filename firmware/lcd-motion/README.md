@@ -17,9 +17,9 @@ Host checks from this directory:
 
 ## Physical board RGB status
 
-The avatar display does not draw a status lamp. The board RGB LED shows low blue standby, cyan listening, amber thinking, green speaking, low red muted, and dim purple while waiting for the PC. TTS errors use brighter red for 3 seconds. The voice UI suspends the gaming RGB animation; other modes retain the existing LED handling.
+The avatar display does not draw a status lamp. The board RGB LED shows low blue standby, yellow during conversation capture and speech recognition, amber thinking, green speaking, low red muted, and dim purple while waiting for the PC. TTS errors use brighter red for 3 seconds. The voice UI suspends the gaming RGB animation; other modes retain the existing LED handling.
 
-The C color table is in sc_rgb_status.c. The companion cores3-voice-rgb.patch integrates this module into the first Jolly-enabled v1.1.5 candidate (not stock upstream). Copy sc_rgb_status.c and sc_rgb_status.h into the firmware src directory. The separate renderer and adapter files in this directory replace the originals. Host testing checks the color table, not the physical RGB output.
+The C color table is in sc_rgb_status.c. The companion cores3-voice-rgb.patch integrates this module into the first Jolly-enabled v1.1.5 candidate (not stock upstream). Apply listening-yellow.patch after the guarded integration to keep wake-name standby blue. Copy sc_rgb_status.c and sc_rgb_status.h into the firmware src directory. The separate renderer and adapter files in this directory replace the originals. Host testing checks the color table, not the physical RGB output.
 
     cc -std=c11 -Wall -Wextra -Werror sc_rgb_status.c test_rgb_status.c -o /tmp/stackchan-rgb-test
     /tmp/stackchan-rgb-test
