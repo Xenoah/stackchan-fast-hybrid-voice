@@ -1,4 +1,6 @@
 #include "JollyBridge.h"
+#include "sc_bubble.h"
+#include <cstring>
 #include <M5Unified.h>
 #include <Avatar.h>
 #include <atomic>
@@ -20,6 +22,11 @@ static int cameraStep=0, drawnStep=-1; // one actor, no additional task
 static uint32_t cameraTick=0;
 static constexpr uint8_t ease[7]={0,7,26,50,74,93,100};
 static uint32_t drawnEpoch=0;
+static char bubble[2][105]={{0}}, bubbleSnapshot[2][105]={{0}};
+static portMUX_TYPE bubbleLock=portMUX_INITIALIZER_UNLOCKED;
+static uint32_t bubbleSeq=0, drawnBubbleSeq=0;
+static bool bubbleVisible=false;
+constexpr int kBubbleY=190;
 
 void jolly_bridge_init() {
   drawMutex=xSemaphoreCreateMutexStatic(&mutexMem);
@@ -40,10 +47,23 @@ void jolly_resume() {
   menuPaused.store(false,std::memory_order_release);
 }
 
+void jolly_bubble(const char* text){
+  if(!drawMutex)return;
+  char next[2][105];
+  sc_bubble_wrap(text,next);
+  portENTER_CRITICAL(&bubbleLock);
+  if(std::memcmp(next,bubble,sizeof bubble)!=0){
+    std::memcpy(bubble,next,sizeof bubble);
+    ++bubbleSeq;
+  }
+  portEXIT_CRITICAL(&bubbleLock);
+}
+
 struct transfer {
   bool begun=false;
   bool swap=false;
   int x0=0,y0=0,w=320,h=240;
+  bool bubbleShown=false;
   void begin() {
     if(begun) return;
     begun=true;
@@ -62,7 +82,7 @@ static void push_line(void* cookie,int x,int y,int n,const uint16_t *row) {
   auto* out=static_cast<transfer*>(cookie);
   out->begin();
   // Synchronous pushImage, not pushImageDMA: renderer reuses its scanline next.
-  M5.Display.pushImage(x,y,n,1,row);
+  if(!out->bubbleShown||y<kBubbleY)M5.Display.pushImage(x,y,n,1,row);
 }
 static void push_zoom_line(void* cookie,int x,int y,int n,const uint16_t *row) {
   auto* out=static_cast<transfer*>(cookie);
@@ -80,7 +100,8 @@ static void push_zoom_line(void* cookie,int x,int y,int n,const uint16_t *row) {
     line[dx-dx0]=row[src];
   }
   out->begin();
-  for(int dy=dy0;dy<dy1;dy++)M5.Display.pushImage(dx0,dy,dx1-dx0,1,line);
+  const int bottom=out->bubbleShown && dy1>kBubbleY?kBubbleY:dy1;
+  for(int dy=dy0;dy<bottom;dy++)M5.Display.pushImage(dx0,dy,dx1-dx0,1,line);
 }
 static void border(transfer& out) {
   out.begin();
@@ -91,6 +112,24 @@ static void border(transfer& out) {
   M5.Display.fillRect(JOLLY_X+JOLLY_S,JOLLY_Y,JOLLY_LCD_W-JOLLY_X-JOLLY_S,JOLLY_S,ivory);
 }
 
+static void draw_bubble(transfer& out){
+  out.begin();
+  constexpr uint16_t paper=0xffde, ink=0x2966, edge=0xae17;
+  M5.Display.fillRect(0,kBubbleY,320,240-kBubbleY,0xf79e);
+  M5.Display.fillTriangle(147,197,155,190,163,197,edge);
+  M5.Display.fillRoundRect(12,197,296,42,8,edge);
+  M5.Display.fillRoundRect(13,198,294,40,7,paper);
+  auto* prior=M5.Display.getFont();
+  const auto style=M5.Display.getTextStyle();
+  M5.Display.setFont(&fonts::lgfxJapanGothic_16);
+  M5.Display.setTextSize(1);
+  M5.Display.setTextColor(ink,paper);
+  M5.Display.setTextDatum(TL_DATUM);
+  M5.Display.drawString(bubbleSnapshot[0],22,bubbleSnapshot[1][0]?200:207);
+  if(bubbleSnapshot[1][0])M5.Display.drawString(bubbleSnapshot[1],22,218);
+  M5.Display.setFont(prior);
+  M5.Display.setTextStyle(style);
+}
 using m5avatar::Face;
 using m5avatar::DrawContext;
 extern "C" void __real__ZN8m5avatar4Face4drawEPNS_11DrawContextE(Face*,DrawContext*);
@@ -120,7 +159,13 @@ extern "C" void __wrap__ZN8m5avatar4Face4drawEPNS_11DrawContextE(Face* face,Draw
     }
     const int t=ease[cameraStep];
     out.x0=91*t/100;out.y0=15*t/100;out.w=320-182*t/100;out.h=240-137*t/100;
-    if(!drawn||drawnEpoch!=version||drawnStep!=cameraStep){
+    portENTER_CRITICAL(&bubbleLock);
+    const uint32_t textVersion=bubbleSeq;
+    if(drawnBubbleSeq!=textVersion)std::memcpy(bubbleSnapshot,bubble,sizeof bubbleSnapshot);
+    portEXIT_CRITICAL(&bubbleLock);
+    out.bubbleShown=bubbleSnapshot[0][0]!=0;
+    const bool geometry=!drawn||drawnEpoch!=version||drawnStep!=cameraStep||(bubbleVisible&&!out.bubbleShown);
+    if(geometry){
       if(!drawn||drawnEpoch!=version)jl_init(&scene); else jl_force_redraw(&scene);
       if(!cameraStep)border(out);
       else {
@@ -137,6 +182,9 @@ extern "C" void __wrap__ZN8m5avatar4Face4drawEPNS_11DrawContextE(Face* face,Draw
       drawn=true;drawnEpoch=version;drawnStep=cameraStep;
     }
     jl_step(&scene,now,mode,uint8_t(bits>>8),cameraStep?push_zoom_line:push_line,&out);
+    if(out.bubbleShown&&(geometry||drawnBubbleSeq!=textVersion||!bubbleVisible))draw_bubble(out);
+    drawnBubbleSeq=textVersion;
+    bubbleVisible=out.bubbleShown;
   }
     xSemaphoreGive(drawMutex);
 }

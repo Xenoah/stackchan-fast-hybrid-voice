@@ -22,17 +22,18 @@
 +namespace { void checkPlaybackTap(); void updateJollyMode(); void updateVoiceLed(); }
  
  void serviceApp() {
-@@ -806,7 +810,8 @@
+@@ -806,7 +810,9 @@
  
    speaking = true;
 +  updateVoiceLed();  // once before TTS starts, never from its callback
++  if(text!="__CURRENT__")jolly_bubble(text.c_str());
    avatarFace.setExpression(m5avatar::Expression::Happy);
    avatarFace.showStatus(phaseLabel, 0);
 -  showStatusLed(0, 0, 96); // 青色LED: TTS通信中
 +  if (!voiceLedOwns) showStatusLed(0, 0, 96);
  
    // 設定値からTTSリクエストを構築する
-@@ -824,9 +829,10 @@
+@@ -824,13 +830,15 @@
    if (success) {
      avatarFace.resetToDefault();
 -    showStatusLed(0, 48, 0); // 緑色LED: 正常
@@ -44,14 +45,19 @@
 +    voiceLedErrorUntil=millis()+3000;
      showStatusLed(96, 0, 0, 3000); // 赤色LED: エラー（3秒保持）
      Serial.printf("TTS error: %s\n", ttsClient.lastError().c_str());
-@@ -896,5 +902,5 @@
+   }
+ 
++  jolly_bubble(nullptr);
+   speaking = false;
+ }
+@@ -896,5 +904,5 @@
  bool wakeEnabled = true, topStartPending = false;
  bool discardScreenRelease = false;
 -uint32_t idlePromptAt = 0;
 +uint32_t idlePromptAt = 0; bool relaySeenReady = false;
  const char* micPlaybackState = "speaking";
  char conversationId[17]{}, activeTurn[17]{};
-@@ -916,5 +922,27 @@
+@@ -916,5 +924,27 @@
        (conversationActive && (micPhase==MicPhase::Capturing || micPhase==MicPhase::Request))
            ? JL_LISTEN : JL_IDLE;
 -  jolly_mode(inVoiceUI,faceState,level);
@@ -80,44 +86,44 @@
 +  showStatusLed(c.r,c.g,c.b);
  }
  
-@@ -995,5 +1023,4 @@
+@@ -995,5 +1025,4 @@
    idlePromptAt=millis()+2600;
    avatarFace.showStatus(message,2500);
 -  showStatusLed(0,48,0);
  }
  
-@@ -1020,6 +1047,4 @@
+@@ -1020,6 +1049,4 @@
    M5.Mic.setSampleRate(kRate);
    avatarFace.showStatus(conversationActive ? "LISTENING | TAP STOP" : "STANDBY | TAP MUTE",0);
 -  if (conversationActive) showStatusLed(96,0,24);
 -  else showStatusLed(0,28,60);
    if (!queueFrame()) {
      restoreMicSpeaker(); freeMic(); micOff("MIC ERROR"); return false;
-@@ -1053,5 +1078,4 @@
+@@ -1053,5 +1080,4 @@
    bootWaitStarted=millis(); nextProbeAt=bootWaitStarted+700;
    avatarFace.showStatus("WAITING FOR PC | MIC OFF",0);
 -  showStatusLed(22,22,56);
  }
  
-@@ -1071,4 +1095,5 @@
+@@ -1071,4 +1097,5 @@
      nextProbeAt=millis()+2500;
      if (relayReady()) {
 +      relaySeenReady=true;
        autoTalkPending=false;
        if (topStartPending) {
-@@ -1132,5 +1157,4 @@
+@@ -1132,5 +1159,4 @@
    nextPoll=millis()+delayMs;
    avatarFace.showStatus("MUSE THINKING | TAP STOP",0);
 -  showStatusLed(32,16,72);
  }
  
-@@ -1196,5 +1220,4 @@
+@@ -1196,5 +1222,4 @@
            if (conversationActive) {
              avatarFace.showStatus("RECOGNIZING",0);
 -            showStatusLed(24,35,80);
            }
            // Keep the standby label and light steady while checking a name.
-@@ -1742,4 +1765,5 @@
+@@ -1742,4 +1767,5 @@
    if (M5StackChan.TouchSensor.wasSingleClicked()) requestTopStart();
    const bool micHandled = serviceMic();
 +  updateVoiceLed();

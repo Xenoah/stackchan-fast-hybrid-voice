@@ -34,3 +34,10 @@ The Windows host tests exercise idle and listening redraws, a forced redraw on r
 ## Guarded CoreS3 startup
 
 Use avatar-draw-stack.patch within the M5Stack-Avatar v0.10.0 dependency checkout as well as the main firmware integration patch. The ESP-IDF display task receives 4096 bytes rather than 2048, and the display scanline uses a single static buffer. The RGB and custom display paths activate only after the voice relay is ready. RGB updates are moved out of the playback-service callback; zoom spans are bounded to the panel. These modifications address possible startup failure paths, not a confirmed individual cause.
+
+## Reply speech bubble
+
+The separate LCD build previews up to two lines of the reply in a bottom speech bubble, leaving the eyes and mouth visible. Japanese wraps on whole UTF-8 characters and long replies end with an ellipsis. It uses the existing display task and existing Japanese Gothic font; the update is streamed through a bounded text snapshot, not a new network endpoint. Reply text is not stored by this feature. The CoreS3 build and host layout tests do not yet establish physical display timing for the bubble.
+
+    cc -std=c11 -Wall -Wextra -Werror sc_bubble.c test_bubble.c -o /tmp/stackchan-bubble-test
+    /tmp/stackchan-bubble-test
