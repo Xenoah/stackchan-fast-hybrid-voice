@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.env*
+!.env.example
+hybrid_local_config.h
+*.gguf
+*.bin
+*.wav
+*.flac
+*.mp3
+*.log
+*.pem
+*.key
+*.zip
+.pio/
+
