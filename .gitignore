@@ -13,4 +13,5 @@ hybrid_local_config.h
 *.key
 *.zip
 .pio/
-
+# Private converted avatar assets
+jolly_asset.inc
