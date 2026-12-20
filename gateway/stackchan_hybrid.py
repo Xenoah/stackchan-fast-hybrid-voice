@@ -58,10 +58,44 @@ def usable_answer(d):
         return None
     return first
 
+# Use the same Muse for the answer. The small Qwen model remains an acknowledgement only.
+_SPEED_QUERY=re.compile(r"[?\uff1f]|(?:\u4f55\u8272|\u4f55\u770c|\u4f55\u6642|\u4f55\u3067\u3059\u304b|\u4f55\u3060\u3063\u3051|\u306a\u305c|\u306a\u3093\u3067|\u3069\u3046\u3057\u3066|\u3069\u306e|\u3069\u308c|\u3044\u304f\u3064|\u6559\u3048\u3066|\u8db3\u3059\u3068|\u304b\u3051\u308b\u3068|\u3067\u3059\u304b|\u307e\u3059\u304b)")
+_SPEED_STOPS=("\u3002","\uff01","\uff1f")
+
+def short_muse_draft(text, history):
+    clean=lambda s: re.sub(r"[<>\r\n]+"," ",s).strip()
+    past="".join(f"\u4eba: {clean(q)}\n\u30ed\u30dc: {clean(a)}\n" for q,a in history[-3:])
+    prompt=("\u5c0f\u3055\u306a\u30ed\u30dc\u30c3\u30c8\u3002\u6700\u5f8c\u306e\u767a\u8a00\u3060\u3051\u306b\u3001\u89aa\u3057\u3044\u65e5\u672c\u8a9e\u3067\u7c21\u6f54\u306b\u4e00\u6587\u3067\u7b54\u3048\u308b\u3002\u76f8\u3065\u3061\u30fb\u601d\u8003\u904e\u7a0b\u306f\u4e0d\u8981\u3002\n"+past+f"\u4eba: {clean(text)}\n\u30ed\u30dc: ")
+    d=prev.muse.request("127.0.0.1",23865,"/completion",
+        {"prompt":prompt,"temperature":0.3,"seed":73,"n_predict":40,
+         "stop":[*_SPEED_STOPS,"\n\u4eba:","<|return|>","<|end|>"],"cache_prompt":True},timeout=9)
+    raw=(d.get("content") or "").strip()
+    word=d.get("stopping_word","")
+    if word in _SPEED_STOPS and not raw.endswith(_SPEED_STOPS):
+        d=dict(d,content=raw+word)
+    a=usable_answer(d)
+    if not a and re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?",raw) and not d.get("truncated"):
+        a=raw+"\u3060\u3088\u3002"
+    if a and re.sub(r'\W+','',a).casefold()!=re.sub(r'\W+','',text).casefold() and not re.search(r"\u65e5\u672c\u8a9e\u3067|\u77ed\u3044\u4e00\u6587|\u30b9\u30bf\u30c3\u30af\u30c1\u30e3\u30f3[:\uff1a]",a):
+        return a
+    return None
+
 def muse_job(text,key):
     t=time.monotonic()
     history=prev.HISTORY.get(key,(0,[]))
     if t-history[0]>900: history=(t,[])
+    if len(text)<=100 and _SPEED_QUERY.search(text):
+        try:
+            a=short_muse_draft(text,history[1])
+            if a:
+                if key not in prev.HISTORY and len(prev.HISTORY)>=8:
+                    prev.HISTORY.pop(min(prev.HISTORY,key=lambda k:prev.HISTORY[k][0]))
+                prev.HISTORY[key]=(time.monotonic(),(history[1]+[(text,a)])[-3:])
+                print("muse done",round(time.monotonic()-t,2),flush=True)
+                print("muse short accepted",flush=True)
+                return a
+        except (OSError,ValueError,KeyError,TypeError,IndexError,AttributeError,http.client.HTTPException):
+            pass
     turns="".join(f"人: {q}\nロボ: {a}\n" for q,a in history[1])
     basics=("You are a tiny Japanese desk robot called StackChan. "
             "Write one concise, natural Japanese sentence as the robot. No reasoning text or stage notes.\n"
