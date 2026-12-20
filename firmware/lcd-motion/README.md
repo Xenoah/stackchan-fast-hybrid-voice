@@ -62,3 +62,7 @@ sc_nod.c is a portable, actuator-free planner for a short 2.5-degree pitch gestu
 ## Keep the close-up across reply phases
 
 Apply filler-zoom-hold.patch on top of guarded Charm motion and wake earcon. When filler playback succeeds, the camera holds its close-up during the asynchronous answer wait, using a closed-mouth frame. It remains close for the spoken answer and releases on final playback completion, cancellation, link error or timeout. No change to TTS, the microphone LED or the servo is required.
+
+## Shorter speech endpoint
+
+Apply short-capture-endpoint.patch after filler-zoom-hold.patch. The 100 ms frame cadence is unchanged. Conversation blanks now end a voiced capture after four frames (400 ms), or five after only two or three voiced frames; the wake-name threshold stays at six frames. One-frame noise and the maximum capture limit behave as before.

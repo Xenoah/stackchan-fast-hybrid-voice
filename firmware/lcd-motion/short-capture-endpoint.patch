@@ -1,0 +1,72 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 12a5d33..6fb7d49 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -22,6 +22,7 @@
+ #include "AvatarFaceController.h"
+ #include "JollyBridge.h"
+ #include "jolly_hold.h"
++#include "sc_capture_endpoint.h"
+ #include "sc_wake_earcon.h"
+ #include "sc_rgb_status.h"
+ extern "C" {
+@@ -896,6 +897,7 @@ namespace {
+ enum class MicPhase { Idle, Capturing, Request, MuseWait, Pause };
+ enum class NetJob { Hear, Poll, Wake };
+ constexpr size_t kRate = 16000, kFrame = 1600, kFrames = 40;
++static_assert(kFrame*1000/kRate==100, "Endpoint policy assumes 100 ms frames");
+ constexpr size_t kMicBytes = kFrames * kFrame * sizeof(int16_t);
+ constexpr size_t kReplyCap = 360, kTurnLen = 16;
+ constexpr uint32_t kIdleMs = 90000;
+@@ -1242,7 +1244,8 @@ bool serviceMic() {
+       voiceStarted=true;
+       memcpy(micPcm+framesUsed++*kFrame,micFrame,sizeof(micFrame));
+       if (voiced) { ++voiceFrames; quietFrames=0; } else ++quietFrames;
+-      if (quietFrames>=6 || framesUsed>=kFrames) {
++      if (sc_capture_should_finish(conversationActive, voiceFrames, quietFrames,
++                                   framesUsed>=kFrames)) {
+         if (voiceFrames>=2) {
+           memset(micPcm+framesUsed*kFrame,0,(kFrames-framesUsed)*sizeof(micFrame));
+           restoreMicSpeaker();
+diff --git a/src/sc_capture_endpoint.h b/src/sc_capture_endpoint.h
+new file mode 100644
+index 0000000..de9dd4c
+--- /dev/null
++++ b/src/sc_capture_endpoint.h
+@@ -0,0 +1,17 @@
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++constexpr
++#else
++static inline
++#endif
++bool sc_capture_should_finish(bool conversation, uint8_t voiced_frames,
++                              uint8_t quiet_frames, bool buffer_full) {
++    // Keep original wake-word timing and one-frame-noise reset.
++    // For brief words leave 500 ms; for established speech allow 400 ms.
++    const uint8_t end_frames = (!conversation || voiced_frames < 2) ? 6
++                             : voiced_frames < 4 ? 5 : 4;
++    return buffer_full || quiet_frames >= end_frames;
++}
+diff --git a/test/capture-endpoint-cases.cpp b/test/capture-endpoint-cases.cpp
+new file mode 100644
+index 0000000..8dbb440
+--- /dev/null
++++ b/test/capture-endpoint-cases.cpp
+@@ -0,0 +1,13 @@
++#include "sc_capture_endpoint.h"
++static_assert(!sc_capture_should_finish(false,8,5,false));
++static_assert(sc_capture_should_finish(false,8,6,false));
++static_assert(!sc_capture_should_finish(true,1,5,false));
++static_assert(sc_capture_should_finish(true,1,6,false));
++static_assert(!sc_capture_should_finish(true,2,4,false));
++static_assert(sc_capture_should_finish(true,2,5,false));
++static_assert(!sc_capture_should_finish(true,3,4,false));
++static_assert(sc_capture_should_finish(true,3,5,false));
++static_assert(!sc_capture_should_finish(true,4,3,false));
++static_assert(sc_capture_should_finish(true,4,4,false));
++static_assert(sc_capture_should_finish(true,8,0,true));
++static_assert(sc_capture_should_finish(false,8,0,true));
